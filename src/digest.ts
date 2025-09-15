@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { glob } from "glob";
+import { glob as globMatch } from "glob";
 import ignore from "ignore";
 import * as chokidar from "chokidar";
 import {
@@ -42,7 +43,7 @@ export async function readIgnoreFile(
       console.log(formatLog(`Found ${filename} file in ${inputDir}.`, "📄"));
     }
     return content
-      .split("\n")
+      .split(/\r?\n/)  // Handle both Unix (\n) and Windows (\r\n) line endings
       .filter((line) => line.trim() !== "" && !line.startsWith("#"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -100,6 +101,7 @@ export async function processFiles(options: {
   useDefaultIgnores?: boolean;
   removeWhitespaceFlag?: boolean;
   ignoreFile?: string;
+  includeFile?: string;
   minifyFile?: string;
   minifyFileDescription?: MinifyFileDescriptionCallback;
   silent?: boolean;
@@ -111,6 +113,7 @@ export async function processFiles(options: {
     includedCount: number;
     defaultIgnoredCount: number;
     customIgnoredCount: number;
+    includeIgnoredCount: number;
     minifiedCount: number;
     binaryAndSvgFileCount: number;
     skippedFiles: number;
@@ -125,6 +128,7 @@ export async function processFiles(options: {
     useDefaultIgnores = true,
     removeWhitespaceFlag = false,
     ignoreFile = ".aidigestignore",
+    includeFile = ".aidigestinclude",
     minifyFile = ".aidigestminify",
     minifyFileDescription,
     silent = false,
@@ -137,10 +141,12 @@ export async function processFiles(options: {
   try {
     // Object to store ignore patterns for each input directory
     const allIgnorePatterns: Record<string, string[]> = {};
+    const allIncludePatterns: Record<string, string[]> = {};
     const allMinifyPatterns: Record<string, string[]> = {};
 
     for (const dir of directories) {
       allIgnorePatterns[dir] = await readIgnoreFile(dir, ignoreFile, silent);
+      allIncludePatterns[dir] = await readIgnoreFile(dir, includeFile, silent);
       allMinifyPatterns[dir] = await readIgnoreFile(dir, minifyFile, silent);
     }
 
@@ -150,6 +156,7 @@ export async function processFiles(options: {
 
     // Create custom ignore filter for each directory
     const customIgnores: Record<string, IgnoreInstance> = {};
+    const customIncludedFiles: Record<string, Set<string>> = {};
     const customMinifies: Record<string, IgnoreInstance> = {};
 
     for (const dir of directories) {
@@ -158,6 +165,58 @@ export async function processFiles(options: {
         ignoreFile,
         silent
       );
+
+      // Use glob for include patterns with support for negation
+      if (allIncludePatterns[dir].length > 0) {
+        try {
+          const includedFilePaths = new Set<string>();
+          
+          // Separate positive and negative patterns
+          const positivePatterns = allIncludePatterns[dir].filter(p => !p.startsWith("!"));
+          const negativePatterns = allIncludePatterns[dir]
+            .filter(p => p.startsWith("!"))
+            .map(p => p.slice(1)); // Remove the '!' prefix
+          
+          // Process positive patterns first - these add files to the set
+          for (const pattern of positivePatterns) {
+            const matchedFiles = await glob(pattern, { 
+              cwd: dir,
+              nodir: true,  // Only files, no directories
+              dot: true     // Include dotfiles
+            });
+            matchedFiles.forEach(file => includedFilePaths.add(file));
+          }
+          
+          // Process negative patterns - these remove files from the set
+          if (negativePatterns.length > 0) {
+            for (const negPattern of negativePatterns) {
+              const matchedNegFiles = await globMatch(negPattern, { 
+                cwd: dir,
+                nodir: true,
+                dot: true
+              });
+              matchedNegFiles.forEach(file => includedFilePaths.delete(file));
+            }
+          }
+          
+          customIncludedFiles[dir] = includedFilePaths;
+          
+          if (!silent) {
+            console.log(formatLog(`Include patterns from ${includeFile}:`, "🎯"));
+            allIncludePatterns[dir].forEach((pattern) => {
+              console.log(`  - ${pattern}`);
+            });
+          }
+        } catch (error) {
+          if (!silent) {
+            console.error(formatLog(`Error processing include patterns for ${dir}:`, "❌"), error);
+          }
+          customIncludedFiles[dir] = new Set();
+        }
+      } else {
+        // If no include patterns, create empty set (will be ignored in logic)
+        customIncludedFiles[dir] = new Set();
+      }
 
       // Create minify filter using the same createIgnoreFilter function
       if (allMinifyPatterns[dir].length > 0) {
@@ -241,6 +300,7 @@ export async function processFiles(options: {
     let includedCount = 0;
     let defaultIgnoredCount = 0;
     let customIgnoredCount = 0;
+    let includeIgnoredCount = 0;
     let minifiedCount = 0;
     let binaryAndSvgFileCount = 0;
     let skippedFiles = 0;
@@ -274,6 +334,15 @@ export async function processFiles(options: {
         defaultIgnoredCount++;
       } else if (customIgnores[sourceDir].ignores(relativePath)) {
         customIgnoredCount++;
+      } else if (
+        // ISOLATED BLOCK FOR INCLUDE LOGIC
+        // This runs *after* ignore checks.
+        // If there are any include patterns, the file *must* match one of them.
+        allIncludePatterns[sourceDir].length > 0 &&
+        !customIncludedFiles[sourceDir].has(relativePath)
+      ) {
+        includeIgnoredCount++;
+        // Continue to the next file without processing this one
       } else {
         // Get file size for stats
         const stats = await fs.stat(fullPath);
@@ -396,6 +465,7 @@ This is a minified file of type: ${extension ? "." + extension.toLowerCase() : "
         includedCount,
         defaultIgnoredCount,
         customIgnoredCount,
+        includeIgnoredCount,
         minifiedCount,
         binaryAndSvgFileCount,
         skippedFiles,
@@ -419,6 +489,7 @@ export async function generateDigestContent(options: {
   useDefaultIgnores?: boolean;
   removeWhitespaceFlag?: boolean;
   ignoreFile?: string;
+  includeFile?: string;
   minifyFile?: string;
   minifyFileDescription?: MinifyFileDescriptionCallback;
   silent?: boolean;
@@ -431,6 +502,7 @@ export async function generateDigestContent(options: {
     includedCount: number;
     defaultIgnoredCount: number;
     customIgnoredCount: number;
+    includeIgnoredCount: number;
     minifiedCount: number;
     binaryAndSvgFileCount: number;
     skippedFiles: number;
@@ -485,6 +557,7 @@ export async function writeDigestToFile(
     includedCount: number;
     defaultIgnoredCount: number;
     customIgnoredCount: number;
+    includeIgnoredCount?: number;
     minifiedCount?: number;
     binaryAndSvgFileCount: number;
     skippedFiles?: number;
@@ -541,6 +614,15 @@ export async function writeDigestToFile(
         formatLog(
           `Files ignored by .aidigestignore: ${stats.customIgnoredCount}`,
           "🚫"
+        )
+      );
+    }
+
+    if (stats.includeIgnoredCount && stats.includeIgnoredCount > 0) {
+      console.log(
+        formatLog(
+          `Files excluded by .aidigestinclude: ${stats.includeIgnoredCount}`,
+          "🎯"
         )
       );
     }
@@ -627,6 +709,7 @@ export async function watchFiles(
   removeWhitespaceFlag: boolean,
   showOutputFiles: string | boolean,
   ignoreFile: string,
+  includeFile: string,
   minifyFile: string,
   testMode: boolean = false
 ): Promise<void> {
@@ -640,6 +723,7 @@ export async function watchFiles(
       removeWhitespaceFlag,
       showOutputFiles,
       ignoreFile,
+      includeFile,
       minifyFile
     );
     isWritingFile = false;
@@ -655,12 +739,18 @@ export async function watchFiles(
 
     // Read ignore and minify patterns for each input directory
     const allIgnorePatterns: Record<string, string[]> = {};
+    const allIncludePatterns: Record<string, string[]> = {};
     const allMinifyPatterns: Record<string, string[]> = {};
 
     for (const inputDir of inputDirs) {
       allIgnorePatterns[inputDir] = await readIgnoreFile(
         inputDir,
         ignoreFile,
+        true
+      );
+      allIncludePatterns[inputDir] = await readIgnoreFile(
+        inputDir,
+        includeFile,
         true
       );
       allMinifyPatterns[inputDir] = await readIgnoreFile(
@@ -676,6 +766,7 @@ export async function watchFiles(
 
     // Create custom ignore and minify filters for each directory
     const customIgnores: Record<string, IgnoreInstance> = {};
+    const customIncludedFilesWatch: Record<string, Set<string>> = {};
     const customMinifies: Record<string, IgnoreInstance> = {};
 
     for (const inputDir of inputDirs) {
@@ -684,6 +775,49 @@ export async function watchFiles(
         ignoreFile,
         true
       );
+      
+      // Use glob for include patterns in watch mode with negation support
+      if (allIncludePatterns[inputDir].length > 0) {
+        try {
+          const includedFilePaths = new Set<string>();
+          
+          // Separate positive and negative patterns
+          const positivePatterns = allIncludePatterns[inputDir].filter(p => !p.startsWith("!"));
+          const negativePatterns = allIncludePatterns[inputDir]
+            .filter(p => p.startsWith("!"))
+            .map(p => p.slice(1)); // Remove the '!' prefix
+          
+          // Process positive patterns first
+          for (const pattern of positivePatterns) {
+            const matchedFiles = await globMatch(pattern, { 
+              cwd: inputDir,
+              nodir: true,  // Only files, no directories
+              dot: true     // Include dotfiles
+            });
+            matchedFiles.forEach(file => includedFilePaths.add(file));
+          }
+          
+          // Process negative patterns
+          if (negativePatterns.length > 0) {
+            for (const negPattern of negativePatterns) {
+              const matchedNegFiles = await globMatch(negPattern, { 
+                cwd: inputDir,
+                nodir: true,
+                dot: true
+              });
+              matchedNegFiles.forEach(file => includedFilePaths.delete(file));
+            }
+          }
+          
+          customIncludedFilesWatch[inputDir] = includedFilePaths;
+        } catch (error) {
+          console.error(formatLog(`Error processing include patterns for ${inputDir}:`, "❌"), error);
+          customIncludedFilesWatch[inputDir] = new Set();
+        }
+      } else {
+        customIncludedFilesWatch[inputDir] = new Set();
+      }
+      
       customMinifies[inputDir] = ignore().add(allMinifyPatterns[inputDir]);
     }
 
@@ -733,6 +867,14 @@ export async function watchFiles(
         return true;
       }
 
+      // Check include patterns - if there are any, the file must be in the include list
+      if (
+        allIncludePatterns[matchingInputDir].length > 0 &&
+        !customIncludedFilesWatch[matchingInputDir].has(relativePath)
+      ) {
+        return true;
+      }
+
       return false;
     }
 
@@ -748,6 +890,7 @@ export async function watchFiles(
           removeWhitespaceFlag,
           showOutputFiles,
           ignoreFile,
+          includeFile,
           minifyFile
         );
         isWritingFile = false;
@@ -791,11 +934,12 @@ export async function watchFiles(
       watchers.push(watcher);
     }
 
-    // Also watch the ignore and minify files themselves for changes
+    // Also watch the ignore, include and minify files themselves for changes
     const configWatchers: chokidar.FSWatcher[] = [];
 
     for (const inputDir of inputDirs) {
       const ignoreFilePath = path.join(inputDir, ignoreFile);
+      const includeFilePath = path.join(inputDir, includeFile);
       const minifyFilePath = path.join(inputDir, minifyFile);
 
       // Watch ignore file if it exists
@@ -827,6 +971,39 @@ export async function watchFiles(
       } catch (error) {
         console.error(
           formatLog(`Error watching ${ignoreFile} in ${inputDir}:`, "❌"),
+          error
+        );
+      }
+
+      // Watch include file if it exists
+      try {
+        const includeFileExists = await fs
+          .access(includeFilePath)
+          .then(() => true)
+          .catch(() => false);
+
+        if (includeFileExists) {
+          // Create a separate watcher just for the include file
+          const includeWatcher = chokidar.watch(includeFilePath, {
+            persistent: true,
+            ignoreInitial: true,
+          });
+
+          includeWatcher.on("change", () => {
+            console.log(
+              formatLog(
+                `${includeFile} in ${inputDir} changed, updating include patterns...`,
+                "📄"
+              )
+            );
+            debouncedRebuild();
+          });
+
+          configWatchers.push(includeWatcher);
+        }
+      } catch (error) {
+        console.error(
+          formatLog(`Error watching ${includeFile} in ${inputDir}:`, "❌"),
           error
         );
       }
@@ -911,6 +1088,7 @@ export async function aggregateFiles(
   removeWhitespaceFlag: boolean,
   showOutputFiles: string | boolean,
   ignoreFile: string,
+  includeFile: string,
   minifyFile: string = ".aidigestminify"
 ): Promise<void> {
   try {
@@ -920,6 +1098,7 @@ export async function aggregateFiles(
       useDefaultIgnores,
       removeWhitespaceFlag,
       ignoreFile,
+      includeFile,
       minifyFile,
       silent: false,
     });
@@ -951,6 +1130,7 @@ export async function getFileStats(
     outputFile?: string | null;
     useDefaultIgnores?: boolean;
     ignoreFile?: string;
+    includeFile?: string;
     minifyFile?: string;
     minifyFileDescription?: MinifyFileDescriptionCallback;
     silent?: boolean;
@@ -970,6 +1150,7 @@ export async function getFileStats(
     outputFile = null,
     useDefaultIgnores = true,
     ignoreFile = ".aidigestignore",
+    includeFile = ".aidigestinclude",
     minifyFile = ".aidigestminify",
     minifyFileDescription,
     silent = true,
@@ -995,6 +1176,7 @@ export async function getFileStats(
     useDefaultIgnores,
     removeWhitespaceFlag: false,
     ignoreFile,
+    includeFile,
     minifyFile,
     minifyFileDescription,
     silent,

@@ -1,6 +1,6 @@
 {
   "name": "ai-digest",
-  "version": "1.5.1",
+  "version": "1.5.2-beta4",
   "description": "CLI tool to aggregate files into a single Markdown file",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -52,6 +52,7 @@
     "chokidar": "^4.0.3",
     "commander": "^13.1.0",
     "glob": "^11.0.2",
+    "globby": "^14.1.0",
     "ignore": "^7.0.4",
     "isbinaryfile": "^5.0.4",
     "tiktoken": "^1.0.18"

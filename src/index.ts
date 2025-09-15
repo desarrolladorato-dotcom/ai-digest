@@ -23,6 +23,7 @@ export async function generateDigest(
     useDefaultIgnores?: boolean;
     removeWhitespaceFlag?: boolean;
     ignoreFile?: string;
+    includeFile?: string;
     minifyFile?: string;
     minifyFileDescription?: MinifyFileDescriptionCallback;
     showOutputFiles?: boolean | string;
@@ -37,6 +38,7 @@ export async function generateDigest(
     useDefaultIgnores = true,
     removeWhitespaceFlag = false,
     ignoreFile = ".aidigestignore",
+    includeFile = ".aidigestinclude",
     minifyFile = ".aidigestminify",
     minifyFileDescription,
     showOutputFiles = false,
@@ -63,6 +65,7 @@ export async function generateDigest(
     useDefaultIgnores,
     removeWhitespaceFlag,
     ignoreFile,
+    includeFile,
     minifyFile,
     minifyFileDescription,
     silent,
@@ -87,6 +90,7 @@ export async function generateDigestFiles(
     useDefaultIgnores?: boolean;
     removeWhitespaceFlag?: boolean;
     ignoreFile?: string;
+    includeFile?: string;
     minifyFile?: string;
     minifyFileDescription?: MinifyFileDescriptionCallback;
     silent?: boolean;
@@ -100,6 +104,7 @@ export async function generateDigestFiles(
     useDefaultIgnores = true,
     removeWhitespaceFlag = false,
     ignoreFile = ".aidigestignore",
+    includeFile = ".aidigestinclude",
     minifyFile = ".aidigestminify",
     minifyFileDescription,
     silent = false,
@@ -125,6 +130,7 @@ export async function generateDigestFiles(
     useDefaultIgnores,
     removeWhitespaceFlag,
     ignoreFile,
+    includeFile,
     minifyFile,
     minifyFileDescription,
     silent,
@@ -161,6 +167,11 @@ if (require.main === module) {
       ".aidigestignore",
     )
     .option(
+      "--include-file <file>",
+      "Custom include file name",
+      ".aidigestinclude",
+    )
+    .option(
       "--minify-file <file>",
       "Custom minify file name",
       ".aidigestminify",
@@ -181,6 +192,7 @@ if (require.main === module) {
           options.whitespaceRemoval,
           options.showOutputFiles,
           options.ignoreFile,
+          options.includeFile,
           options.minifyFile,
           process.env.NODE_ENV === "test", // Pass test mode flag based on environment
         );
@@ -193,6 +205,7 @@ if (require.main === module) {
           options.whitespaceRemoval,
           options.showOutputFiles,
           options.ignoreFile,
+          options.includeFile,
           options.minifyFile,
         );
       }

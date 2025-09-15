@@ -45,6 +45,7 @@ For best results, re-upload the Markdown file before starting a new chat session
 - `--whitespace-removal`: Enable whitespace removal
 - `--show-output-files [sort]`: Display a list of files with size statistics and bar charts. Add `sort` to sort by file size.
 - `--ignore-file <file>`: Specify a custom ignore file (default: .aidigestignore)
+- `--include-file <file>`: Specify a custom include file (default: .aidigestinclude)
 - `--minify-file <file>`: Specify a custom minify file (default: .aidigestminify)
 - `--watch`: Enable watch mode to automatically rebuild when files change
 - `--help`: Show help
@@ -260,6 +261,7 @@ const options = {
   useDefaultIgnores: true, // Use default ignore patterns
   removeWhitespaceFlag: false, // Remove unnecessary whitespace
   ignoreFile: ".aidigestignore", // Custom ignore file name
+  includeFile: ".aidigestinclude", // Custom include file name
   minifyFile: ".aidigestminify", // Custom minify file name
   minifyFileDescription: callback, // Custom minify description callback (optional)
   showOutputFiles: false, // Show file list (false, true, or 'sort')
@@ -342,6 +344,51 @@ string | void  // String when outputFile is null, void when writing to file
 ai-digest supports custom ignore patterns using a `.aidigestignore` file in the root directory of your project. This file works similarly to `.gitignore`, allowing you to specify files and directories that should be excluded from the aggregation.
 
 Use the `--show-output-files` flag to see which files are being included, making it easier to identify candidates for exclusion.
+
+## Custom Include Patterns
+
+ai-digest also supports an "allow-list" approach using a `.aidigestinclude` file. This file specifies which files *should* be included, and everything else will be excluded. This is useful when you only want to include a very specific subset of your project.
+
+**Important:** The include filter runs *after* the ignore filter. This means a file must first pass the ignore checks (i.e., not be in `.aidigestignore` or default ignores) and then must match a pattern in `.aidigestinclude` (if the file exists).
+
+If `.aidigestinclude` does not exist or is empty, this filter is skipped, and all non-ignored files are included by default.
+
+Example `.aidigestinclude` file to only include source and test files:
+
+```
+# Only include files in the src directory
+src/**
+
+# Also include all test files
+**/*.test.ts
+**/*.spec.js
+```
+
+### Negated Patterns (Exclusions)
+
+`.aidigestinclude` also supports **negated patterns** using the `!` prefix to exclude specific files from the included set:
+
+```
+# Include all TypeScript and JavaScript files
+**/*.ts
+**/*.js
+**/*.tsx
+
+# But exclude test files and spec files
+!**/*.test.*
+!**/*.spec.*
+!**/__tests__/**
+
+# Example result: includes App.tsx, utils.ts, helper.js
+# but excludes App.test.tsx, utils.spec.ts, __tests__/setup.js
+```
+
+**Processing Order:**
+1. **Positive patterns** (without `!`) are processed first to build the initial inclusion set
+2. **Negative patterns** (with `!`) are processed second to remove files from the inclusion set
+3. The final set determines which files are included in the digest
+
+This provides powerful control over the final output, allowing you to create highly focused codebase digests for your AI models.
 
 ## Custom Minify Patterns
 

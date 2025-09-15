@@ -451,4 +451,123 @@ describe("AI Digest Library API", () => {
     expect(filesResult.files.some((f) => f.fileName === "app.ts")).toBe(true);
     expect(contentResult.files.some((f) => f.fileName === "app.ts")).toBe(true);
   });
+
+  it("should respect includeFile option in generateDigestContent", async () => {
+    // Create directories
+    await fs.mkdir(path.join(tempDir, "src")).catch(() => {}); // ignore if already exists
+    await fs.mkdir(path.join(tempDir, "docs")).catch(() => {}); // ignore if already exists
+    
+    // Create test files
+    await fs.writeFile(path.join(tempDir, "src/component.ts"), "// component");
+    await fs.writeFile(path.join(tempDir, "src/style.css"), "/* style */");
+    await fs.writeFile(path.join(tempDir, "docs/guide.md"), "# Guide");
+
+    // Create include file
+    await fs.writeFile(path.join(tempDir, "include-patterns.txt"), "src/**"); // Only include files in src
+
+    const { content, stats } = await generateDigestContent({
+      inputDir: tempDir,
+      includeFile: "include-patterns.txt", // Relative path to inputDir
+      silent: true,
+    });
+
+    // Check content
+    expect(content).toContain("src/component.ts");
+    expect(content).toContain("src/style.css");
+    expect(content).not.toContain("docs/guide.md");
+
+    // Check stats
+    expect(stats.includedCount).toBe(2); // component.ts y style.css
+    expect(stats.includeIgnoredCount).toBeGreaterThan(0); // guide.md and other files from tempDir
+  });
+
+  it("should respect includeFile with deep nested directory structure", async () => {
+    // Create deep nested directory structure
+    await fs.mkdir(path.join(tempDir, "project/src/components"), { recursive: true });
+    await fs.mkdir(path.join(tempDir, "project/src/utils"), { recursive: true });
+    await fs.mkdir(path.join(tempDir, "project/tests"), { recursive: true });
+    await fs.mkdir(path.join(tempDir, "docs"), { recursive: true });
+    await fs.mkdir(path.join(tempDir, "build"), { recursive: true });
+    
+    // Create files in various locations
+    await fs.writeFile(path.join(tempDir, "project/src/components/Button.tsx"), "export const Button = () => <button />");
+    await fs.writeFile(path.join(tempDir, "project/src/components/Modal.tsx"), "export const Modal = () => <div />");
+    await fs.writeFile(path.join(tempDir, "project/src/utils/helpers.ts"), "export const helper = () => {}");
+    await fs.writeFile(path.join(tempDir, "project/tests/setup.js"), "// test setup");
+    await fs.writeFile(path.join(tempDir, "docs/readme.md"), "# Documentation");
+    await fs.writeFile(path.join(tempDir, "build/output.js"), "// built file");
+    await fs.writeFile(path.join(tempDir, "config.json"), "{\"key\": \"value\"}");
+
+    // Create ignore file for build and config files
+    await fs.writeFile(path.join(tempDir, ".aidigestignore"), "build/**\nconfig.json");
+    
+    // Create include file to only include src components and utils
+    await fs.writeFile(path.join(tempDir, ".aidigestinclude"), "project/src/**");
+
+    const { content, stats } = await generateDigestContent({
+      inputDir: tempDir,
+      includeFile: ".aidigestinclude",
+      ignoreFile: ".aidigestignore",
+      silent: true,
+    });
+
+    // Check content includes only src files
+    expect(content).toContain("project/src/components/Button.tsx");
+    expect(content).toContain("project/src/components/Modal.tsx");
+    expect(content).toContain("project/src/utils/helpers.ts");
+    expect(content).toContain("export const Button = () => <button />");
+    expect(content).toContain("export const Modal = () => <div />");
+    expect(content).toContain("export const helper = () => {}");
+
+    // Check content excludes other files
+    expect(content).not.toContain("project/tests/setup.js");
+    expect(content).not.toContain("docs/readme.md");
+    expect(content).not.toContain("build/output.js");
+    expect(content).not.toContain("config.json");
+
+    // Check stats
+    expect(stats.includedCount).toBe(3); // Button.tsx, Modal.tsx, helpers.ts
+    expect(stats.customIgnoredCount).toBeGreaterThan(0); // build/output.js, config.json, and potentially other files
+    expect(stats.includeIgnoredCount).toBeGreaterThan(0); // tests/setup.js, docs/readme.md, and original tempDir files
+  });
+
+  it("should support negated patterns in includeFile", async () => {
+    // Create test files with different extensions
+    await fs.writeFile(path.join(tempDir, "App.tsx"), "export const App = () => <div>App</div>");
+    await fs.writeFile(path.join(tempDir, "Component.tsx"), "export const Component = () => <div>Component</div>");
+    await fs.writeFile(path.join(tempDir, "utils.ts"), "export const util = () => {}");
+    await fs.writeFile(path.join(tempDir, "helper.js"), "const helper = () => {}");
+    await fs.writeFile(path.join(tempDir, "test.spec.ts"), "test('example', () => {})");
+    await fs.writeFile(path.join(tempDir, "setup.test.js"), "// test setup");
+
+    // Create include file with negation patterns
+    await fs.writeFile(path.join(tempDir, ".aidigestinclude"), 
+      "**/*.ts\n**/*.js\n**/*.tsx\n!**/*.spec.*\n!**/*.test.*");
+
+    const { content, stats } = await generateDigestContent({
+      inputDir: tempDir,
+      includeFile: ".aidigestinclude",
+      silent: true,
+    });
+
+    // Should include TypeScript, JavaScript, and TSX files but exclude test files
+    expect(content).toContain("App.tsx");
+    expect(content).toContain("Component.tsx");
+    expect(content).toContain("utils.ts");
+    expect(content).toContain("helper.js");
+    
+    // Should exclude test files due to negation patterns
+    expect(content).not.toContain("test.spec.ts");
+    expect(content).not.toContain("setup.test.js");
+
+    // Check specific content
+    expect(content).toContain("export const App = () => <div>App</div>");
+    expect(content).toContain("export const util = () => {}");
+    expect(content).not.toContain("test('example', () => {})");
+
+    // Should have 4 included files (App.tsx, Component.tsx, utils.ts, helper.js)
+    // Plus potentially some original tempDir files, so use >= 4
+    expect(stats.includedCount).toBeGreaterThanOrEqual(4);
+    expect(stats.includeIgnoredCount).toBeGreaterThan(0); // test files and others
+  });
 });

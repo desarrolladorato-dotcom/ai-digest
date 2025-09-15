@@ -368,4 +368,119 @@ describe("AI Digest CLI", () => {
       await fs.rm(tempRootDir, { recursive: true, force: true });
     }
   }, 15000);
+
+  it("should respect .aidigestinclude file", async () => {
+    const tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "ai-digest-include-test-")
+    );
+
+    try {
+      // Create test files
+      await fs.writeFile(path.join(tempDir, "include.ts"), "const a = 1;");
+      await fs.writeFile(path.join(tempDir, "exclude.js"), "const b = 2;");
+      await fs.writeFile(path.join(tempDir, "ignored.log"), "log file");
+
+      // Create ignore and include files
+      await fs.writeFile(path.join(tempDir, ".aidigestignore"), "*.log");
+      await fs.writeFile(path.join(tempDir, ".aidigestinclude"), "*.ts");
+
+      // Run the CLI
+      const { stdout } = await runCLI(`--input ${tempDir}`);
+
+      // Check console output
+      expect(stdout).toContain("Files ignored by .aidigestignore:");
+      expect(stdout).toContain("Files excluded by .aidigestinclude:");
+
+      // Read generated file
+      const codebasePath = path.resolve(process.cwd(), "codebase.md");
+      const content = await fs.readFile(codebasePath, "utf-8");
+
+      // .ts file should be included
+      expect(content).toContain("# include.ts");
+      expect(content).toContain("const a = 1;");
+
+      // .js file should be excluded by include filter
+      expect(content).not.toContain("# exclude.js");
+
+      // .log file should be excluded by ignore filter
+      expect(content).not.toContain("# ignored.log");
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  it("should respect .aidigestinclude with deep directory structure", async () => {
+    const tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "ai-digest-deep-include-test-")
+    );
+
+    try {
+      // Create complex nested directory structure
+      await fs.mkdir(path.join(tempDir, "level1"), { recursive: true });
+      await fs.mkdir(path.join(tempDir, "level1/level2"), { recursive: true });
+      await fs.mkdir(path.join(tempDir, "level1/level2/level3"), { recursive: true });
+      await fs.mkdir(path.join(tempDir, "level1/level2/level3/level4"), { recursive: true });
+      await fs.mkdir(path.join(tempDir, "other"), { recursive: true });
+
+      // Create files in root
+      await fs.writeFile(path.join(tempDir, "root.js"), "// root file");
+      
+      // Create files in intermediate directories
+      await fs.writeFile(path.join(tempDir, "level1/file1.js"), "// level1 file");
+      await fs.writeFile(path.join(tempDir, "level1/level2/file2.js"), "// level2 file");
+      
+      // Create files in level3 directory (should be included)
+      await fs.writeFile(path.join(tempDir, "level1/level2/level3/target1.js"), "// target file 1");
+      await fs.writeFile(path.join(tempDir, "level1/level2/level3/target2.ts"), "// target file 2");
+      
+      // Create files in level4 directory (should be included due to **)
+      await fs.writeFile(path.join(tempDir, "level1/level2/level3/level4/deep1.js"), "// deep file 1");
+      await fs.writeFile(path.join(tempDir, "level1/level2/level3/level4/deep2.py"), "// deep file 2");
+      
+      // Create files in other directory (should be excluded)
+      await fs.writeFile(path.join(tempDir, "other/excluded.js"), "// excluded file");
+
+      // Create .aidigestignore to exclude specific files but not the target directory
+      await fs.writeFile(path.join(tempDir, ".aidigestignore"), "root.js\nlevel1/file1.js\nlevel1/level2/file2.js\nother/**");
+      
+      // Create .aidigestinclude to only include level3 and deeper
+      await fs.writeFile(path.join(tempDir, ".aidigestinclude"), "level1/level2/level3/**");
+
+      // Run the CLI
+      const { stdout } = await runCLI(`--input ${tempDir}`);
+
+      // Check console output
+      expect(stdout).toContain("Files ignored by .aidigestignore:");
+      expect(stdout).toContain("Files excluded by .aidigestinclude:");
+
+      // Read generated file
+      const codebasePath = path.resolve(process.cwd(), "codebase.md");
+      const content = await fs.readFile(codebasePath, "utf-8");
+
+      // Files in level3 and level4 should be included
+      expect(content).toContain("# level1/level2/level3/target1.js");
+      expect(content).toContain("# level1/level2/level3/target2.ts");
+      expect(content).toContain("# level1/level2/level3/level4/deep1.js");
+      expect(content).toContain("# level1/level2/level3/level4/deep2.py");
+      expect(content).toContain("// target file 1");
+      expect(content).toContain("// target file 2");
+      expect(content).toContain("// deep file 1");
+      expect(content).toContain("// deep file 2");
+
+      // Files in root, level1, level2, and other should be excluded
+      expect(content).not.toContain("# root.js");
+      expect(content).not.toContain("# level1/file1.js");
+      expect(content).not.toContain("# level1/level2/file2.js");
+      expect(content).not.toContain("# other/excluded.js");
+      expect(content).not.toContain("// root file");
+      expect(content).not.toContain("// level1 file");
+      expect(content).not.toContain("// level2 file");
+      expect(content).not.toContain("// excluded file");
+
+      // Verify the stats reported correctly
+      expect(stdout).toMatch(/Files included in output: 4/);
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  }, 15000);
 });
